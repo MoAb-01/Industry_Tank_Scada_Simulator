@@ -23,7 +23,8 @@ from fastapi import (
     status,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from .alarm_engine import (
     AlarmEngine,
@@ -1104,6 +1105,25 @@ def create_app(
             target="SIL/reset-plant",
             payload=payload,
         )
+
+    # Optional single-port static HMI serving (used in Docker / Hugging Face Spaces)
+    if cfg.hmi_dist_dir:
+        dist_path = Path(cfg.hmi_dist_dir).resolve()
+        index_html = dist_path / "index.html"
+        if index_html.is_file():
+            assets_dir = dist_path / "assets"
+            if assets_dir.is_dir():
+                app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="hmi-assets")
+
+            @app.get("/{full_path:path}", include_in_schema=False)
+            async def serve_hmi_spa(full_path: str):
+                if full_path.startswith("api/") or full_path.startswith("ws/"):
+                    raise HTTPException(status_code=404, detail="Not found")
+                if full_path:
+                    candidate = (dist_path / full_path).resolve()
+                    if candidate.is_file() and dist_path in candidate.parents:
+                        return FileResponse(str(candidate))
+                return FileResponse(str(index_html))
 
     return app
 

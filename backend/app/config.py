@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     plant_url: str = "http://127.0.0.1:8001"
     spool_db_path: str = str(BACKEND_DIR / "historian_spool.db")
     footprint_json_path: str = str(PROJECT_ROOT / "firmware" / "build" / "footprint.json")
+    hmi_dist_dir: str = ""
 
     # JWT / Auth settings
     jwt_secret: str = "tk101-industrial-scada-hs256-secret-key-2026"
