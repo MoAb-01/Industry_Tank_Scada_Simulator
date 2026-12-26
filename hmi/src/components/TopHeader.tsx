@@ -86,8 +86,8 @@ export function TopHeader({
           </div>
 
           <svg
-            width="24"
-            height="16"
+            width="30"
+            height="20"
             viewBox="0 0 24 16"
             role="img"
             aria-label="Palestine flag"

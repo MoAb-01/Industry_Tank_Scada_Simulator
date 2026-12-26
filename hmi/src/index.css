@@ -238,15 +238,15 @@ body {
 
 .station-title-badge {
   margin: 0;
-  padding: 2px 8px;
+  padding: 4px 12px;
   background: linear-gradient(to right, var(--win-title-start), var(--win-title-end));
   color: #ffffff;
   border: 1px solid #000000;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 16px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  line-height: 1.2;
+  line-height: 1.25;
   white-space: nowrap;
 }
 
@@ -297,8 +297,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 3px 8px;
+  gap: 8px;
+  padding: 6px 10px;
   background-color: var(--win-face);
   box-shadow: inset 0 1px 0 #ffffff;
   flex-wrap: wrap;
@@ -307,20 +307,20 @@ body {
 .station-telemetry-strip {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .fsm-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 1px 7px;
+  gap: 6px;
+  padding: 3px 10px;
   border: 1px solid #808080;
   box-shadow: var(--bevel-in-sm);
   background-color: #ffffff;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 700;
   color: #000000;
 }
@@ -359,13 +359,13 @@ body {
 .status-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 1px 6px;
+  gap: 5px;
+  padding: 3px 9px;
   border: 1px solid #808080;
   box-shadow: var(--bevel-in-sm);
   background-color: #e4e1da;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 13px;
   font-weight: 700;
   color: #000000;
   white-space: nowrap;
@@ -1354,9 +1354,12 @@ body {
 
 .pid-svg {
   width: 100%;
+  max-width: 960px;
+  max-height: 360px;
+  margin: 0 auto;
   height: auto;
   display: block;
-  min-width: 720px;
+  min-width: 640px;
   user-select: none;
   background-color: #d8d5cc;
   border: 1px solid #808080;
