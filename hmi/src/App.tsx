@@ -25,6 +25,7 @@ import { LoginModal } from './components/LoginModal'
 import { PidSchematic } from './components/PidSchematic'
 import { TopHeader } from './components/TopHeader'
 import { useScadaStream } from './hooks/useScadaStream'
+import { IS_STANDALONE } from './sim/standaloneEngine'
 import type {
   AuthSession,
   CommandResponse,
@@ -687,6 +688,31 @@ export function App() {
         >
           GitHub
         </a>
+        {IS_STANDALONE && (
+          <>
+            <span>|</span>
+            <span
+              className="mono"
+              style={{
+                backgroundColor: '#ffffcc',
+                border: '1px solid #808080',
+                padding: '0px 5px',
+                fontWeight: 700,
+                color: '#333300',
+              }}
+            >
+              WEB PREVIEW (Browser SIL) — Full STM32F407VG + Renode stack on{' '}
+              <a
+                href="https://github.com/MoAb-01/Industry_Tank_Scada_Simulator"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: '#0000cc' }}
+              >
+                GitHub
+              </a>
+            </span>
+          </>
+        )}
       </footer>
     </div>
   )

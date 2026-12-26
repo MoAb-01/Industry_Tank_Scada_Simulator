@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { IS_STANDALONE, standaloneEngine } from '../sim/standaloneEngine'
 import type {
   AlarmRecord,
   HistorianStatus,
@@ -38,6 +39,78 @@ export function useScadaStream(): ScadaStreamState {
 
   useEffect(() => {
     let active = true
+
+    const handleParsedMessage = (parsed: WsTelemetryMessage) => {
+      if (!active || !parsed || parsed.type !== 'telemetry') return
+      const nowMs = Date.now()
+      if (Array.isArray(parsed.alarms)) {
+        setAlarms(parsed.alarms)
+      }
+      if (parsed.historian) {
+        setHistorian(parsed.historian)
+      }
+      setLastMessageAtMs(nowMs)
+
+      if (typeof parsed.server_ts_ms === 'number' && Number.isFinite(parsed.server_ts_ms)) {
+        const rawLatency = nowMs - parsed.server_ts_ms
+        setGlassLatencyMs(
+          rawLatency >= 0 && rawLatency < 60000
+            ? rawLatency
+            : Math.max(0, Math.round(Math.abs(rawLatency) % 1000)),
+        )
+      }
+
+      if (!parsed.telemetry) {
+        return
+      }
+
+      setTelemetry(parsed.telemetry)
+
+      // Compute rolling 2-second frame rate in Hz
+      const stamps = frameTimestampsRef.current
+      stamps.push(nowMs)
+      const cutoff = nowMs - 2000
+      while (stamps.length > 0 && stamps[0] < cutoff) {
+        stamps.shift()
+      }
+      if (stamps.length >= 2) {
+        const spanSec = Math.max(0.2, (stamps[stamps.length - 1] - stamps[0]) / 1000)
+        setFrameRateHz((stamps.length - 1) / spanSec)
+      }
+
+      // Append to 60-second ring buffer for inline sparklines
+      const t = parsed.telemetry
+      const nextSample: LiveSample = {
+        ts_ms: nowMs,
+        timestamp_utc: t.timestamp_utc,
+        level_pct: t.level_pct,
+        raw_level_pct: t.raw_level_pct,
+        setpoint_pct: t.setpoint_pct,
+        inflow_lps: t.inflow_lps,
+        outflow_lps: t.outflow_lps,
+        pressure_kpa: t.pressure_kpa,
+        dlevel_dt_lps: t.dlevel_dt_lps,
+        pump_cmd: t.pump_cmd,
+        valve_cmd: t.valve_cmd,
+      }
+      const nextBuf =
+        samplesRef.current.length >= MAX_LIVE_SAMPLES
+          ? [...samplesRef.current.slice(samplesRef.current.length - MAX_LIVE_SAMPLES + 1), nextSample]
+          : [...samplesRef.current, nextSample]
+      samplesRef.current = nextBuf
+      setLiveSamples(nextBuf)
+    }
+
+    if (IS_STANDALONE) {
+      setStatus('CONNECTED')
+      setReconnectAttempt(0)
+      const unsubscribe = standaloneEngine.subscribe(handleParsedMessage)
+      return () => {
+        active = false
+        unsubscribe()
+      }
+    }
+
     let ws: WebSocket | null = null
     let retryTimer: number | null = null
     let attempt = 0
@@ -77,64 +150,7 @@ export function useScadaStream(): ScadaStreamState {
         if (!active) return
         try {
           const parsed = JSON.parse(String(event.data)) as WsTelemetryMessage
-          if (parsed && parsed.type === 'telemetry') {
-            const nowMs = Date.now()
-            if (Array.isArray(parsed.alarms)) {
-              setAlarms(parsed.alarms)
-            }
-            if (parsed.historian) {
-              setHistorian(parsed.historian)
-            }
-            setLastMessageAtMs(nowMs)
-
-            if (typeof parsed.server_ts_ms === 'number' && Number.isFinite(parsed.server_ts_ms)) {
-              const rawLatency = nowMs - parsed.server_ts_ms
-              setGlassLatencyMs(
-                rawLatency >= 0 && rawLatency < 60000
-                  ? rawLatency
-                  : Math.max(0, Math.round(Math.abs(rawLatency) % 1000)),
-              )
-            }
-
-            if (!parsed.telemetry) {
-              return
-            }
-
-            setTelemetry(parsed.telemetry)
-
-            // Compute rolling 2-second frame rate in Hz
-            const stamps = frameTimestampsRef.current
-            stamps.push(nowMs)
-            const cutoff = nowMs - 2000
-            while (stamps.length > 0 && stamps[0] < cutoff) {
-              stamps.shift()
-            }
-            if (stamps.length >= 2) {
-              const spanSec = Math.max(0.2, (stamps[stamps.length - 1] - stamps[0]) / 1000)
-              setFrameRateHz((stamps.length - 1) / spanSec)
-            }
-
-            // Append to 60-second ring buffer for inline sparklines
-            const t = parsed.telemetry
-            const nextSample: LiveSample = {
-              ts_ms: nowMs,
-              timestamp_utc: t.timestamp_utc,
-              level_pct: t.level_pct,
-              raw_level_pct: t.raw_level_pct,
-              setpoint_pct: t.setpoint_pct,
-              inflow_lps: t.inflow_lps,
-              outflow_lps: t.outflow_lps,
-              pressure_kpa: t.pressure_kpa,
-              dlevel_dt_lps: t.dlevel_dt_lps,
-              pump_cmd: t.pump_cmd,
-              valve_cmd: t.valve_cmd,
-            }
-            const nextBuf = samplesRef.current.length >= MAX_LIVE_SAMPLES
-              ? [...samplesRef.current.slice(samplesRef.current.length - MAX_LIVE_SAMPLES + 1), nextSample]
-              : [...samplesRef.current, nextSample]
-            samplesRef.current = nextBuf
-            setLiveSamples(nextBuf)
-          }
+          handleParsedMessage(parsed)
         } catch {
           // Ignore malformed keepalive frames
         }

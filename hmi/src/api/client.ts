@@ -1,3 +1,4 @@
+import { IS_STANDALONE, standaloneEngine } from '../sim/standaloneEngine'
 import type {
   AlarmRecord,
   AuditLogEntry,
@@ -97,6 +98,11 @@ function normalizeRole(raw: unknown): UserRole {
 }
 
 export async function login(username: string, password: string): Promise<AuthSession> {
+  if (IS_STANDALONE) {
+    const session = standaloneEngine.login(username)
+    setAuthToken(session.access_token)
+    return session
+  }
   const res = await apiFetch<{
     access_token: string
     token_type?: string
@@ -119,6 +125,7 @@ export async function login(username: string, password: string): Promise<AuthSes
 // --- Commands ---
 
 export function sendModeCommand(mode: ControlMode): Promise<CommandResponse> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.setMode(mode))
   return apiFetch<CommandResponse>('/api/commands/mode', {
     method: 'POST',
     body: JSON.stringify({ mode }),
@@ -126,6 +133,7 @@ export function sendModeCommand(mode: ControlMode): Promise<CommandResponse> {
 }
 
 export function sendPumpCommand(action: 'START' | 'STOP'): Promise<CommandResponse> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.setPumpCommand(action))
   return apiFetch<CommandResponse>('/api/commands/pump', {
     method: 'POST',
     body: JSON.stringify({ action, confirmed: true }),
@@ -133,6 +141,7 @@ export function sendPumpCommand(action: 'START' | 'STOP'): Promise<CommandRespon
 }
 
 export function sendValveCommand(action: 'OPEN' | 'CLOSE'): Promise<CommandResponse> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.setValveCommand(action))
   return apiFetch<CommandResponse>('/api/commands/valve', {
     method: 'POST',
     body: JSON.stringify({ action, confirmed: true }),
@@ -140,6 +149,7 @@ export function sendValveCommand(action: 'OPEN' | 'CLOSE'): Promise<CommandRespo
 }
 
 export function sendSetpointCommand(setpoint_pct: number): Promise<CommandResponse> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.setSetpoint(setpoint_pct))
   return apiFetch<CommandResponse>('/api/commands/setpoint', {
     method: 'POST',
     body: JSON.stringify({ setpoint_pct }),
@@ -147,6 +157,7 @@ export function sendSetpointCommand(setpoint_pct: number): Promise<CommandRespon
 }
 
 export function sendThresholdsCommand(thresholds: Partial<Thresholds>): Promise<CommandResponse> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.setThresholds(thresholds))
   return apiFetch<CommandResponse>('/api/commands/thresholds', {
     method: 'POST',
     body: JSON.stringify(thresholds),
@@ -154,6 +165,7 @@ export function sendThresholdsCommand(thresholds: Partial<Thresholds>): Promise<
 }
 
 export function sendResetFaultCommand(reason = 'Operator alarm acknowledgement & reset'): Promise<CommandResponse> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.resetFaults(reason))
   return apiFetch<CommandResponse>('/api/commands/reset-fault', {
     method: 'POST',
     body: JSON.stringify({ reason }),
@@ -161,6 +173,7 @@ export function sendResetFaultCommand(reason = 'Operator alarm acknowledgement &
 }
 
 export function sendEstopCommand(reason = 'Operator Emergency Stop asserted from HMI'): Promise<CommandResponse> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.assertEstop(reason))
   return apiFetch<CommandResponse>('/api/commands/estop', {
     method: 'POST',
     body: JSON.stringify({ reason }),
@@ -170,6 +183,7 @@ export function sendEstopCommand(reason = 'Operator Emergency Stop asserted from
 // --- Alarms (ISA-18.2) ---
 
 export async function fetchAlarms(): Promise<AlarmRecord[]> {
+  if (IS_STANDALONE) return standaloneEngine.getAlarms()
   const data = await apiFetch<unknown>('/api/alarms')
   if (Array.isArray(data)) return data as AlarmRecord[]
   if (data && typeof data === 'object') {
@@ -181,6 +195,7 @@ export async function fetchAlarms(): Promise<AlarmRecord[]> {
 }
 
 export function ackAlarm(id: number, note = 'Acknowledged by HMI operator'): Promise<unknown> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.ackAlarm(id))
   return apiFetch(`/api/alarms/${id}/ack`, {
     method: 'POST',
     body: JSON.stringify({ note }),
@@ -188,6 +203,7 @@ export function ackAlarm(id: number, note = 'Acknowledged by HMI operator'): Pro
 }
 
 export function shelveAlarm(id: number, duration_minutes: number, reason: string): Promise<unknown> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.shelveAlarm(id, duration_minutes, reason))
   return apiFetch(`/api/alarms/${id}/shelve`, {
     method: 'POST',
     body: JSON.stringify({ duration_minutes, reason }),
@@ -195,6 +211,7 @@ export function shelveAlarm(id: number, duration_minutes: number, reason: string
 }
 
 export function unshelveAlarm(id: number): Promise<unknown> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.unshelveAlarm(id))
   return apiFetch(`/api/alarms/${id}/unshelve`, {
     method: 'POST',
     body: JSON.stringify({}),
@@ -204,6 +221,7 @@ export function unshelveAlarm(id: number): Promise<unknown> {
 // --- Historian & Audit ---
 
 export async function fetchHistorianTrends(windowSeconds: number, maxPoints = 600): Promise<TrendPoint[]> {
+  if (IS_STANDALONE) return standaloneEngine.getHistorianTrends(windowSeconds, maxPoints)
   const data = await apiFetch<unknown>(
     `/api/historian/trends?window_s=${encodeURIComponent(windowSeconds)}&max_points=${encodeURIComponent(maxPoints)}`,
   )
@@ -250,6 +268,20 @@ export async function fetchHistorianTrends(windowSeconds: number, maxPoints = 60
 }
 
 export async function downloadHistorianCsv(windowSeconds: number): Promise<void> {
+  if (IS_STANDALONE) {
+    const csv = standaloneEngine.buildHistorianCsv(windowSeconds)
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const objectUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = objectUrl
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+    link.download = `tk101_historian_${windowSeconds}s_${stamp}Z.csv`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(objectUrl)
+    return
+  }
   const url = `/api/historian/export.csv?window_s=${encodeURIComponent(windowSeconds)}`
   const headers = new Headers()
   if (authToken) {
@@ -272,10 +304,12 @@ export async function downloadHistorianCsv(windowSeconds: number): Promise<void>
 }
 
 export function fetchHistorianStatus(): Promise<HistorianStatus> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.getHistorianStatus())
   return apiFetch<HistorianStatus>('/api/historian/status')
 }
 
 export async function fetchAuditLog(limit = 100): Promise<AuditLogEntry[]> {
+  if (IS_STANDALONE) return standaloneEngine.getAuditLog(limit)
   const data = await apiFetch<unknown>(`/api/audit?limit=${encodeURIComponent(limit)}`)
   let rawList: unknown[] = []
   if (Array.isArray(data)) {
@@ -316,14 +350,17 @@ export async function fetchAuditLog(limit = 100): Promise<AuditLogEntry[]> {
 // --- Diagnostics & SIL Fault Proxy ---
 
 export function fetchDiagnostics(): Promise<DiagnosticsEndpointResponse> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.getDiagnostics())
   return apiFetch<DiagnosticsEndpointResponse>('/api/diagnostics')
 }
 
 export function fetchSilFaults(): Promise<InjectedFaultsData> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.getSilFaults())
   return apiFetch<InjectedFaultsData>('/api/sil/faults')
 }
 
 export function setFaultDrySupply(enabled: boolean): Promise<unknown> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.setFaultDrySupply(enabled))
   return apiFetch('/api/sil/faults/dry-supply', {
     method: 'POST',
     body: JSON.stringify({ enabled }),
@@ -331,6 +368,7 @@ export function setFaultDrySupply(enabled: boolean): Promise<unknown> {
 }
 
 export function setFaultPipeBurst(rate_lps: number): Promise<unknown> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.setFaultPipeBurst(rate_lps))
   return apiFetch('/api/sil/faults/pipe-burst', {
     method: 'POST',
     body: JSON.stringify({ rate_lps }),
@@ -338,6 +376,7 @@ export function setFaultPipeBurst(rate_lps: number): Promise<unknown> {
 }
 
 export function setFaultSensorFreeze(enabled: boolean): Promise<unknown> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.setFaultSensorFreeze(enabled))
   return apiFetch('/api/sil/faults/sensor-freeze', {
     method: 'POST',
     body: JSON.stringify({ enabled }),
@@ -350,6 +389,7 @@ export function setFaultSensorSpike(payload: {
   duration_ms?: number
   persistent?: boolean
 }): Promise<unknown> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.setFaultSensorSpike(payload))
   return apiFetch('/api/sil/faults/sensor-spike', {
     method: 'POST',
     body: JSON.stringify(payload),
@@ -357,6 +397,9 @@ export function setFaultSensorSpike(payload: {
 }
 
 export function setFaultUartCorruption(drop_rate: number, bit_flip_rate: number): Promise<unknown> {
+  if (IS_STANDALONE) {
+    return Promise.resolve(standaloneEngine.setFaultUartCorruption(drop_rate, bit_flip_rate))
+  }
   return apiFetch('/api/sil/faults/uart-corruption', {
     method: 'POST',
     body: JSON.stringify({ drop_rate, bit_flip_rate }),
@@ -364,6 +407,7 @@ export function setFaultUartCorruption(drop_rate: number, bit_flip_rate: number)
 }
 
 export function clearAllSilFaults(): Promise<unknown> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.clearAllSilFaults())
   return apiFetch('/api/sil/faults/clear', {
     method: 'POST',
     body: JSON.stringify({}),
@@ -371,6 +415,7 @@ export function clearAllSilFaults(): Promise<unknown> {
 }
 
 export function resetSilPlant(initial_level_pct?: number): Promise<unknown> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.resetPlant(initial_level_pct))
   return apiFetch('/api/sil/reset-plant', {
     method: 'POST',
     body: JSON.stringify(
@@ -382,6 +427,7 @@ export function resetSilPlant(initial_level_pct?: number): Promise<unknown> {
 // --- Remote / Wireless OTA Firmware Update Manager ---
 
 export function fetchOtaStatus(): Promise<OtaStatusResponse> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.getOtaStatus())
   return apiFetch<OtaStatusResponse>('/api/ota/status')
 }
 
@@ -390,6 +436,15 @@ export function flashOtaRelease(payload: {
   confirmed: true
   apply_now: boolean
 }): Promise<OtaFlashReleaseResponse> {
+  if (IS_STANDALONE) {
+    try {
+      return Promise.resolve(standaloneEngine.flashOtaRelease(payload))
+    } catch (err) {
+      return Promise.reject(
+        new ApiError(err instanceof Error ? err.message : 'OTA blocked', 409),
+      )
+    }
+  }
   return apiFetch<OtaFlashReleaseResponse>('/api/ota/flash-release', {
     method: 'POST',
     body: JSON.stringify(payload),
@@ -402,6 +457,15 @@ export function uploadOtaFirmware(payload: {
   apply_now: boolean
   confirmed: true
 }): Promise<OtaUploadResponse> {
+  if (IS_STANDALONE) {
+    try {
+      return Promise.resolve(standaloneEngine.uploadOtaFirmware(payload))
+    } catch (err) {
+      return Promise.reject(
+        new ApiError(err instanceof Error ? err.message : 'OTA blocked', 409),
+      )
+    }
+  }
   const form = new FormData()
   form.append('file', payload.file, payload.file.name)
   form.append('version', payload.version.trim())
@@ -415,6 +479,7 @@ export function uploadOtaFirmware(payload: {
 }
 
 export function abortOtaTransfer(): Promise<OtaAbortResponse> {
+  if (IS_STANDALONE) return Promise.resolve(standaloneEngine.abortOta())
   return apiFetch<OtaAbortResponse>('/api/ota/abort', {
     method: 'POST',
     requireAuth: true,
