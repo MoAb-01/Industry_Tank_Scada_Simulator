@@ -1,6 +1,9 @@
 # Industrial Tank SCADA SIL System
 
-This project implements a four-tier software-in-the-loop control and SCADA system for vertical storage tank `TK-101`. Bare-metal C11 firmware runs with FreeRTOS v11.1.0 on an STM32F407VG microcontroller inside Renode v1.17.1. A Python physics plant drives the controller over binary UART at 50 Hz. Live telemetry flows to a FastAPI backend, PostgreSQL 16 historian, and ISA-101 React HMI. The stack supports fault injection, ISA-18.2 alarm handling, RBAC command auditing, and dual-slot wireless OTA updates with automatic rollback.
+This project implements a four-tier software-in-the-loop control and SCADA system for vertical storage tank `TK-101`. Bare-metal C11 firmware runs with FreeRTOS v11.1.0 on an STM32F407VG microcontroller inside Renode v1.17.1 (with prebuilt binaries in `firmware/build/`). A Python physics plant drives the controller over binary UART at 50 Hz. Live telemetry flows to a FastAPI backend, PostgreSQL 16 / SQLite WAL historian, and Classic Bench React HMI. The stack supports real-time SIL fault injection, ISA-18.2 alarm handling, RBAC command auditing, and dual-slot wireless OTA updates with automatic rollback.
+
+![Figure 1: Process dashboard](docs/screenshots/fig01_process_dashboard.png)
+*Figure 1: Process dashboard*
 
 See [docs/INTERFACE_CONTRACT.md][contract] for wire and API contracts, and [BENCHMARK_REPORT.md][bench] for full benchmark logs.
 
@@ -8,15 +11,15 @@ See [docs/INTERFACE_CONTRACT.md][contract] for wire and API contracts, and [BENC
 
 ```text
 +------------------------------------------------------------------------------+
-| TIER 4: ISA-101 HMI                                          Port 5173       |
-| React 19, TypeScript, Vite 8, plain CSS, hand-coded SVG, L1 to L4 views      |
+| TIER 4: Classic Bench HMI                                    Port 5173       |
+| React 19, TypeScript, Vite 8, hand-coded SVG P&ID, 7-seg meters, STM32 PCB   |
 +--------------------------------------+---------------------------------------+
                                        |
                   HTTP /api/* and WS /ws/telemetry
                                        |
                                        v
 +------------------------------------------------------------------------------+
-| TIER 3: FastAPI SCADA Backend                                Port 8000       |
+| TIER 3: FastAPI SCADA Backend                Port 8010 (Win) / 8000 (Linux)  |
 | ISA-18.2 Alarm Engine, JWT/RBAC, Audit Log, OTA Manager                      |
 | Local SQLite WAL Spool <---> PostgreSQL 16 tank_scada on Port 5432           |
 +----------------------+-------------------------------+-----------------------+
@@ -75,7 +78,7 @@ Application Flash consists of `26,116 B` `.text` and `16 B` `.data`, equal to `2
 
 ## Tier 1 Firmware and Safety Controller
 
-The controller targets an STM32F407VG ARM Cortex-M4F with `fpv4-sp-d16` single-precision hardware floating point. Firmware uses C11 with `CMAKE_C_EXTENSIONS OFF` and FreeRTOS-Kernel v11.1.0 with `heap_4.c` and the `ARM_CM4F` port.
+The controller targets an STM32F407VG ARM Cortex-M4F with `fpv4-sp-d16` single-precision hardware floating point. Firmware uses C11 with `CMAKE_C_EXTENSIONS OFF` and FreeRTOS-Kernel v11.1.0 with `heap_4.c` and the `ARM_CM4F` port. Prebuilt ELF and BIN images live in `firmware/build/` so Renode can boot immediately without a cross-compiler.
 
 ### Hardware, Memory, and Compiler Flags
 
@@ -124,6 +127,12 @@ The controller uses deadband and hysteresis on-off control, not PID. Both actuat
 | `4` | `MANUAL_OVERRIDE` | Drives `P-101` and `XV-101` from `CMD_MANUAL_PUMP` and `CMD_MANUAL_VALVE` while keeping safety interlocks and anti-chatter active. |
 | `5` | `FAULT_LATCHED` | Triggered by any fault in `ERR_LATCHING_MASK`. Forces both actuators OFF immediately, bypasses min-ON, asserts `PD14`, and requires `CMD_ACK_AND_RESET`. |
 
+![Figure 2: Auto-fill state](docs/screenshots/fig06_auto_filling.png)
+*Figure 2: Auto-fill state*
+
+![Figure 3: Auto-drain state](docs/screenshots/fig07_auto_draining.png)
+*Figure 3: Auto-drain state*
+
 - Anti-chatter enforces a `15 s` minimum pump ON time and `20 s` minimum pump OFF cooldown.
 - Manual pump commands that violate cooldown return `ACK_ANTI_CHATTER`. All hard safety interlocks and E-Stop bypass min-ON unconditionally.
 - The 5-point median filter drops 1 to 2 sample spikes and sets `TELEM_FLAG_SPIKE_FILTERED_LATCH` when raw minus median exceeds `10.0%`.
@@ -148,6 +157,12 @@ The controller uses deadband and hysteresis on-off control, not PID. Both actuat
 | `0x0080` | `ERR_COMMS_TIMEOUT` | Yes | No valid `OP_SENSOR_UPDATE` for over `2,000 ms`, armed after first received frame. | Executes `20 Hz` cutoff into `FAULT_LATCHED`. |
 | `0x0100` | `ERR_LOW_LOW_LEVEL` | No | `filtered_level <= LL`, default `10.0%`. | Closes `XV-101`, blocks manual valve OPEN with `ACK_INTERLOCK`, allows pump fill recovery. |
 | `0x0200` | `ERR_ESTOP` | Yes | Operator issues `CMD_EMERGENCY_STOP`. | Bypasses min-ON, forces both actuators OFF, enters `FAULT_LATCHED`. |
+
+![Figure 4: High-high overflow fault](docs/screenshots/fig08_fault_hh_overflow.png)
+*Figure 4: High-high overflow fault*
+
+![Figure 5: Emergency stop state](docs/screenshots/fig14_estop_state.png)
+*Figure 5: Emergency stop state*
 
 ## Binary UART Protocol
 
@@ -212,7 +227,7 @@ The Python plant process runs on port `8001`. It bridges the physical tank model
 
 ### Tank `TK-101` Physics Model
 
-Mass balance integrates `dV/dt = Q_in - Q_out - Q_leak`. Liquid height `h` equals volume in cubic meters divided by `A_tank`. `plant/sil_bridge.py` runs a drift-compensated `50 Hz` TX loop and reconnects USART2 RX every `0.5 s`. It streams JSON telemetry at `10 Hz` and on change to `ws://127.0.0.1:8000/ws/ingest`. On WebSocket loss it reconnects every `2.0 s` and falls back to HTTP `POST /api/internal/ingest`.
+Mass balance integrates `dV/dt = Q_in - Q_out - Q_leak`. Liquid height `h` equals volume in cubic meters divided by `A_tank`. `plant/sil_bridge.py` runs a drift-compensated `50 Hz` TX loop and reconnects USART2 RX every `0.5 s`. It streams JSON telemetry at `10 Hz` and on change to the backend `/ws/ingest` endpoint (port `8010` on Windows, `8000` on Linux). On WebSocket loss it reconnects every `2.0 s` and falls back to HTTP `POST /api/internal/ingest`.
 
 | Subsystem | Verified Model Parameters and Behavior |
 |---|---|
@@ -236,7 +251,13 @@ Mass balance integrates `dV/dt = Q_in - Q_out - Q_leak`. Liquid height `h` equal
 | `POST /faults/sensor-spike` | Injects configurable `magnitude_pct`, `duration_ms`, and `persistent` spikes for `20 ms` glitches or sustained OOR/slew faults. |
 | `POST /faults/uart-corruption` | Applies `drop_rate` `0 to 1` and `bit_flip_rate` `0 to 1`, flipping 1 random bit inside COBS payload excluding `0x00`. |
 | `POST /faults/clear` | Clears active fault modes with optional `reset_counters`. |
-| `POST /reset-plant` | Resets tank level to `initial_level_pct`, default `50.0%`, while keeping `plant_time_ms` monotonic. `run_stack.sh` starts at `45.0%`. |
+| `POST /reset-plant` | Resets tank level to `initial_level_pct`, default `50.0%`, while keeping `plant_time_ms` monotonic. Launch scripts start at `45.0%`. |
+
+![Figure 6: SIL fault injector](docs/screenshots/fig05_fault_injector_drawer.png)
+*Figure 6: SIL fault injector*
+
+![Figure 7: Pipe burst fault settings](docs/screenshots/fig09_fault_pipe_burst_drawer.png)
+*Figure 7: Pipe burst fault settings*
 
 ### OTA Stop-and-Wait ARQ Streamer
 
@@ -251,7 +272,7 @@ Mass balance integrates `dV/dt = Q_in - Q_out - Q_leak`. Liquid height `h` equal
 
 ## Tier 3 FastAPI SCADA Backend and PostgreSQL 16 Historian
 
-The backend runs on port `8000` with FastAPI, async SQLAlchemy 2.0, and `asyncpg`. It connects to PostgreSQL 16 at `postgresql+asyncpg://scada@127.0.0.1:5432/tank_scada`. Async pooling uses `pool_size` 10, `max_overflow` 10, and `pool_pre_ping` enabled. Timeouts are `2.5 s` on connect and `5.0 s` per command. The server starts cleanly offline and initializes schema and seed accounts on reconnect.
+The backend runs on port `8010` on Windows (or `8000` on Linux, overridable via `BACKEND_PORT`) with FastAPI, async SQLAlchemy 2.0, and `asyncpg`. It connects to PostgreSQL 16 at `postgresql+asyncpg://scada@127.0.0.1:5432/tank_scada`. Async pooling uses `pool_size` 10, `max_overflow` 10, and `pool_pre_ping` enabled. Timeouts are `2.5 s` on connect and `5.0 s` per command. The server starts cleanly offline using its local SQLite WAL spool and initializes schema and seed accounts on reconnect.
 
 ### PostgreSQL Schema and Zero-Drop Historian
 
@@ -278,6 +299,9 @@ Five states track each alarm: `UNACK_ACTIVE`, `ACK_ACTIVE`, `UNACK_CLEARED`, `SH
 | `CRITICAL` | `ERR_PUMP_DRY_RUN`, `ERR_HIGH_HIGH_OVERFLOW`, `ERR_PIPE_LEAK`, `ERR_WATCHDOG_TIMEOUT`, `ERR_ESTOP` | 5 firmware safety fault bits |
 | `HIGH` | `ERR_SENSOR_OUT_OF_RANGE`, `ERR_SENSOR_SLEW_RATE`, `ERR_SENSOR_FROZEN`, `ERR_COMMS_TIMEOUT`, `ERR_LOW_LOW_LEVEL` | 5 firmware sensor, comms, and LL fault bits |
 | `MEDIUM` | `ALM_HIGH_LEVEL`, `ALM_LOW_LEVEL` | Process bands at `>= H` and `<= L`, suppressed in MCU `INIT` |
+
+![Figure 8: Active alarms table](docs/screenshots/fig10_alarms_active.png)
+*Figure 8: Active alarms table*
 
 ### Authentication, RBAC, Audit Log, and OTA Management
 
@@ -308,46 +332,89 @@ Tokens use JWT `HS256` with a `12 h` / `720 min` expiry and `bcrypt` at `10` rou
 | SIL Fault Proxy | `GET /api/sil/faults`, plus `OPR`/`ENG` `POST` routes under `/api/sil/faults/` for `dry-supply`, `pipe-burst`, `sensor-freeze`, `sensor-spike`, `uart-corruption`, `clear`, and `POST /api/sil/reset-plant` |
 | Wireless OTA | `GET /api/ota/status`, plus `OPR`/`ENG` `POST /api/ota/upload` with `confirmed=true`, `POST /api/ota/flash-release` with `confirmed=true`, `POST /api/ota/abort` |
 
-## Tier 4 ISA-101 High-Performance HMI
+## Tier 4 Classic Bench HMI
 
-The HMI runs on port `5173` using React `19.3.1`, TypeScript `7.1.2`, and Vite `8.4.5`. Code linting uses `oxlint` `1.98.0`. All styling uses plain CSS in `hmi/src/index.css` with `IBM Plex Sans` and `IBM Plex Mono` tabular numerals. Every P&ID schematic, sparkline, and multi-axis trend is hand-coded SVG with zero external chart libraries and zero Tailwind. Vite proxies `/api` to `http://127.0.0.1:8000` and `/ws` to `ws://127.0.0.1:8000`. On startup, the client auto-signs in as `operator`.
+The HMI runs on port `5173` using React `19.3.1`, TypeScript `7.1.2`, and Vite `8.4.5`. Code linting uses `oxlint` `1.98.0`. All styling uses plain CSS in `hmi/src/index.css` with a classic industrial desktop aesthetic (beveled controls, crisp `1px` tables, tabular monospace readouts). Every P&ID schematic, 7-segment LED meter, STM32 `GPIOD` PCB strip, and multi-axis trend chart is hand-coded SVG with zero external chart libraries and zero Tailwind. Vite proxies `/api` and `/ws` to `http://127.0.0.1:${BACKEND_PORT}` (default `8010`). On startup, the client auto-signs in as `operator`.
 
-### Grayscale-First Color Policy
+### Navigation and Workspace Views
 
-- Normal operating surfaces stay neutral cool gray: canvas `#dfe3e7`, header `#d3d9e0`, panels `#eef0f3`, surfaces `#f6f7f9`, and slate text `#1e252c`.
-- Running or open equipment renders in white `#ffffff`, stopped in gray `#b8c0c8`, and normal fluid in steel-slate `#8fa3b5`.
-- Red `#c81e1e` is reserved for critical alarms, HH and LL limits, `FAULT_LATCHED`, and E-STOP.
-- Amber `#b45309` and `#d97706` mark high and medium alarms, H and L bands, historian spooling, and rollback warnings.
-- Blue `#1d4ed8` and `#2563eb` mark active manual override, operator actions, and active OTA transfers.
-
-### ISA-101 Display Hierarchy L1 to L4
-
-| Level | Components | Operator Functions |
+| Tab / Surface | Components | Operator Functions |
 |---|---|---|
-| L1 Overview | `TopHeader.tsx`, `AlarmBanner.tsx`, `AlarmBadges.tsx` | Persistent unit bar with FSM pill, clickable `FW vX.Y.Z` OTA/rollback badge, WS rate, SIL link, PG/spool indicator, UTC clock, `OPR`/`ENG`/`VIEW` switcher, `SIL FAULT INJECTOR`, and `E-STOP`. Priority-sorted alarm strip with triangle critical, square high, and circle medium badges, inline `ACK`, `SHELVE 15m`, and `ACK & RESET CONTROLLER`. |
-| L2 Process Unit | `PidSchematic.tsx`, `Sparkline.tsx` | Interactive `1120x478` SVG of `TK-101`, `P-101`, `XV-101`, `LT-101`, `PT-101`, `FT-101`, and `FT-102` with `LL`/`L`/`SP`/`H`/`HH` markers, animated pipes, `60 s` sparklines from the `600`-sample `useScadaStream.ts` buffer, AUTO/MANUAL toggle, setpoint and threshold editors, and a 6-cell interlock matrix. |
-| L3 Faceplates | `EquipmentFaceplate.tsx`, `ConfirmationModal.tsx`, `LoginModal.tsx` | Docked `P-101` and `XV-101` faceplates showing `PD12`/`PD13` state, guarded controls, runtime hours, cycles, anti-chatter cooldown, and live interlocks. Mandatory `ConfirmationModal.tsx` sends `confirmed=true` for pump, valve, E-STOP with audit reason, and OTA actions. |
-| L4 Detail Views | `HistorianTab.tsx`, `AlarmsAuditTab.tsx`, `DiagnosticsTab.tsx`, `OtaManagerPanel.tsx`, `FaultInjectorDrawer.tsx` | Multi-axis `1m`/`5m`/`15m`/`1h` SVG trend with crosshair tooltip, CSV export, and 5-tile spool status. Filterable ISA-18.2 alarm log with custom 5/15/30/60 min shelve plus searchable 100-entry audit log. MCU diagnostics grid with DWT WCET/jitter, COBS/CRC counters, FreeRTOS stack HWM bars, and Flash/SRAM footprint. |
+| Station Bar & Alarm Strip | `TopHeader.tsx`, `AlarmBanner.tsx`, `AlarmBadges.tsx` | Compact top bar with SIL link indicator, `FAULTS` drawer toggle (with active fault badge), and `E-STOP` trigger. Quiet 1-line `ALARMS: 0` strip when nominal that expands on active alarms or latched faults with priority badges, inline `ACK`, `SHELVE 15m`, and `ACK & RESET`. |
+| `Process` Tab | `PidSchematic.tsx`, `HardwareBenchPanel.tsx`, `EquipmentFaceplate.tsx`, `SevenSegmentDisplay.tsx`, `ConfirmationModal.tsx` | Interactive SVG P&ID of `TK-101`, `P-101`, `XV-101`, `FT-101`, `LT-101`, `PT-101`, and `FT-102` with animated fluid pipes, `LL`/`L`/`SP`/`H`/`HH` ticks, compact `AUTO`/`MANUAL` + `SP` + collapsible `Limits` bar, and inline interlock status. Hardware bench below displays 4 skewed 7-segment panel meters (`LT-101 %`, `PT-101 kPa`, `FT-101 L/s`, `FT-102 L/s`) beside the dark-green STM32F4 `GPIOD` PCB (`PD12`–`PD15` LEDs and interactive `AUTO/MAN`, `P-101`, `XV-101` toggle switches). |
+| `Trends` Tab | `HistorianTab.tsx` | White-paper multi-axis SVG trend chart (`1m`/`5m`/`15m`/`1h`, `Live`/`Paused`, `Sync`, `CSV` export) plotting `LT-101 %`, `SP %`, `FT-101 L/s`, `FT-102 L/s`, shaded normal band, `HH`/`H`/`L`/`LL` dashed lines, `P-101`/`XV-101` actuator duty step band, crosshair hover tooltip, and min/avg/max/peak summary. |
+| `Alarms` Tab | `AlarmsAuditTab.tsx` | Filterable ISA-18.2 alarm table (`All`, `Active`, `Unack`, `Shelved`, `Cleared`) with `Refresh`, `ACK`, inline `Shelve` (`5m`/`15m`/`30m`/`60m` + reason), and `Unshelve` controls. |
+| `MCU` Tab | `DiagnosticsTab.tsx`, `OtaManagerPanel.tsx` | Dense `MCU & LINK` and `RTOS STACKS & MEMORY` tables (IWDG, UART2, uptime, glass latency, DWT WCET/jitter, RX/CRC counters, blocky FreeRTOS stack HWM and Flash/SRAM bars) paired with the `OTA FIRMWARE` panel. |
+| SIL Faults Drawer | `FaultInjectorDrawer.tsx` | Slide-over switchboard accessible from any tab (`Esc` to close) for Dry Supply, Pipe Burst (`0.5–10.0 L/s`), Sensor Freeze, Sensor Spike presets, UART Drop/Bit-Flip corruption, `Clear All`, and plant level resets (`25%`, `45%`, `85%`, or custom). |
 
-### OTA Manager Panel and Fault Injector Drawer
+### Equipment Faceplates, Safety Confirmation, and Alarm Limits
 
-- `OtaManagerPanel.tsx` shows active version, bootloader state, SHA-256, CRC-32, `x / 3` boot attempts, and rollback count. It also renders the 5-sector Flash map, safety gate banner, and rollback alert.
-- A 5-stage progress bar tracks Sector 6 erase, COBS streaming, SHA-256 and CRC-32 checks, bootloader reboot, and confirmation. Controls include `ABORT TRANSFER` and an `Auto-Apply & Reboot MCU on Verification` toggle.
-- Operators can flash releases from `firmware/build/releases/` or upload `256 B to 128 KB` `.bin` files with SemVer checks. `ConfirmationModal.tsx` gates both flows while `/api/ota/status` polls at `250 ms` during transfer and `3333 ms` idle.
-- `FaultInjectorDrawer.tsx` opens from any tab and closes on `Esc`. Process controls toggle dry supply, `0.5 to 10.0 L/s` pipe burst, and `LT-101` freeze. Spike presets trigger `20 ms` glitches, slew over `40%`, or OOR over `105%`.
-- UART controls in the drawer adjust `0 to 30%` drops and `0 to 20%` bit flips. `CLEAR ALL FAULTS` clears active modes, and plant reset sets `25%`, `45%`, `85%`, or a custom level.
+Clicking `P-101` or `XV-101` on the schematic (or toggling its PCB switch while in `AUTO`) opens the docked `EquipmentFaceplate.tsx` with live `PD12`/`PD13` state, `AUTO`/`MANUAL` toggle, `START`/`STOP` or `OPEN`/`CLOSE` buttons, runtime/cycles readouts, and an interlock checklist. Manual actuator commands, E-STOP, and OTA firmware flashes are gated by `ConfirmationModal.tsx`, which sends `confirmed=true`. Clicking `Limits` on the control bar expands the inline `LL / L / H / HH` threshold editor.
+
+![Figure 9: Pump faceplate](docs/screenshots/fig02_pump_faceplate_manual.png)
+*Figure 9: Pump faceplate*
+
+![Figure 10: Confirmation dialog](docs/screenshots/fig03_confirmation_modal.png)
+*Figure 10: Confirmation dialog*
+
+![Figure 11: Alarm limits editor](docs/screenshots/fig04_limits_editor.png)
+*Figure 11: Alarm limits editor*
+
+### Process Trends
+
+`HistorianTab.tsx` merges PostgreSQL / SQLite WAL historian data with the live WebSocket stream to render high-contrast white-paper process waveforms and actuator duty bands, with one-click RFC 4180 CSV export.
+
+![Figure 12: Process trends chart](docs/screenshots/fig11_trends_chart.png)
+*Figure 12: Process trends chart*
+
+### MCU Diagnostics and OTA Firmware Manager
+
+`DiagnosticsTab.tsx` and `OtaManagerPanel.tsx` show real-time STM32F407VG telemetry, FreeRTOS stack watermarks, Flash/SRAM utilization, bootloader status (`vX.Y.Z`, state, SHA-256, CRC-32, boot attempts, rollbacks), the 5-sector Flash layout bar, safety gate status, prebuilt release selector with `Auto-Apply`, and a collapsible `Custom .bin` upload panel with SemVer validation.
+
+![Figure 13: MCU diagnostics & OTA](docs/screenshots/fig12_mcu_diagnostics.png)
+*Figure 13: MCU diagnostics & OTA*
+
+![Figure 14: Custom firmware upload](docs/screenshots/fig13_ota_custom_upload.png)
+*Figure 14: Custom firmware upload*
 
 ## Quickstart, Ports, and Prerequisites
 
 ### Verified Toolchain Versions
 
-- `arm-none-eabi-gcc` `13.2.1` and `cmake` `3.28.3`
-- Renode `v1.17.1` at `/home/antigravity/tools/renode/renode`, overridable via `RENODE_BIN`
-- PostgreSQL `16.16` at `/usr/lib/postgresql/16/bin`
-- Python `3.12.16` in `.venv/`
-- Node.js `v22.23.5` and `npm` `12.2.2`
+- `arm-none-eabi-gcc` `13.2.1` and `cmake` `3.28.3` (optional on Windows when using prebuilt binaries in `firmware/build/`)
+- Renode `v1.17.1` (auto-detected on Windows in `E:\Renode\`, `C:\Program Files\Renode\`, or via `RENODE_BIN`; on Linux at `/home/antigravity/tools/renode/renode` or via `RENODE_BIN`)
+- PostgreSQL `16.16` (optional for quick UI testing; backend buffers seamlessly to local SQLite WAL spool when PostgreSQL is offline)
+- Python `3.12` in `.venv/`
+- Node.js `v22` and `npm`
 
-### Starting and Stopping the Live Stack
+### Starting and Stopping the Live Stack (Windows)
+
+One-click batch launcher (auto-detects Renode, launches all 4 tiers in parallel with backend on `:8010`, plant `:8001`, Renode `:3456` / monitor `:1234`, and HMI `:5173`, then opens `http://127.0.0.1:5173`):
+
+```bat
+start_scada.bat
+```
+
+Pass `--no-browser` to start headlessly without opening a browser tab:
+
+```bat
+start_scada.bat --no-browser
+```
+
+Stop all 4 Windows stack processes:
+
+```bat
+stop_scada.bat
+```
+
+Alternatively, use the PowerShell launcher (writes logs to `.run_logs/` and PIDs to `.run_pids/`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\run_stack.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\stop_stack.ps1
+```
+
+### Starting and Stopping the Live Stack (Linux)
 
 Start all four tiers plus PostgreSQL 16:
 
@@ -355,7 +422,7 @@ Start all four tiers plus PostgreSQL 16:
 ./scripts/run_stack.sh
 ```
 
-`run_stack.sh` initializes `.pgdata/` and `tank_scada` if missing, then starts PostgreSQL 16 and Renode with `renode/tank_sil.resc`. It also starts the FastAPI backend, physics plant at `--initial-level 45.0`, and Vite HMI. Runtime logs go to `.run_logs/` and PIDs go to `.run_pids/`.
+`run_stack.sh` initializes `.pgdata/` and `tank_scada` if missing, then starts PostgreSQL 16 and Renode with `renode/tank_sil.resc`. It also starts the FastAPI backend (port `8000`), physics plant at `--initial-level 45.0`, and Vite HMI. Runtime logs go to `.run_logs/` and PIDs go to `.run_pids/`.
 
 Stop HMI, plant, backend, and Renode while keeping PostgreSQL 16 running:
 
@@ -374,7 +441,7 @@ Stop the entire stack including PostgreSQL 16 via `pg_ctl stop -m fast`:
 | Service | Live Stack Port | Test and Benchmark Ports |
 |---|---:|---|
 | Tier 4 HMI Vite Server | `5173` | Not launched in headless tests |
-| Tier 3 FastAPI Backend | `8000` | `18000` in `run_benchmarks.py`, `18010` in `test_sil_benchmarks.py` |
+| Tier 3 FastAPI Backend | `8010` (Windows) / `8000` (Linux) | `18000` in `run_benchmarks.py`, `18010` in `test_sil_benchmarks.py` |
 | Tier 2 Physics Plant | `8001` | `18001` in `run_benchmarks.py`, `18011` in `test_sil_benchmarks.py` |
 | Tier 1 Renode USART2 TCP | `3456` | `3466` smoke, `3470` OTA E2E, `13456` benchmarks, `13466` SIL pytest |
 | Tier 1 Renode Monitor TCP | `1234` | `1246` smoke, `1250` OTA E2E, `11234` benchmarks, `11244` SIL pytest |
@@ -451,7 +518,8 @@ Pass `--keep-db-rows` to inspect PostgreSQL rows after a benchmark run.
 ```text
 industrial-tank-scada/
 |-- docs/
-|   +-- INTERFACE_CONTRACT.md    Canonical 4-tier wire, REST, WS, and OTA contract
+|   |-- INTERFACE_CONTRACT.md    Canonical 4-tier wire, REST, WS, and OTA contract
+|   +-- screenshots/             14 live 1440x900 UI figures embedded in README.md
 |-- firmware/                    Tier 1 STM32F407VG bootloader, FreeRTOS app, OTA, tests
 |   |-- bootloader/              bootloader.h, main.c, startup_boot.s
 |   |-- cmake/                   arm-none-eabi.cmake
@@ -462,24 +530,26 @@ industrial-tank-scada/
 |   |-- startup/                 startup_stm32f407xx.s
 |   |-- tests/                   CMakeLists.txt, test_firmware.c, renode_smoke_test.py
 |   |-- third_party/             FreeRTOS-Kernel v11.1.0
-|   +-- build/                   ELFs, BINs, footprint.json, releases/ with 3 BIN files
+|   +-- build/                   Prebuilt ELFs, BINs, footprint.json, releases/ (3 BINs)
 |-- renode/                      stm32f4_tank.repl, tank_sil.resc
 |-- plant/                       Tier 2 50 Hz RK2 plant, fault injector, OTA client, server
 |   +-- tests/                   5 pytest modules, 50 cases
 |-- backend/                     Tier 3 FastAPI SCADA, SQLite WAL spool, PG 16, ISA-18.2, OTA
 |   |-- app/                     main, config, db, models, schemas, historian, alarms, auth, audit, ws, ota
 |   +-- tests/                   5 pytest modules, 24 cases
-|-- hmi/                         Tier 4 ISA-101 React 19, TypeScript, Vite 8 HMI
+|-- hmi/                         Tier 4 Classic Bench React 19, TypeScript, Vite 8 HMI
 |   |-- public/                  Static assets
-|   +-- src/                     App, index.css, api/client, hooks, types, components/ with 13 TSX files
+|   +-- src/                     App, index.css, api/client, hooks, types, components/
 |-- benchmarks/                  run_benchmarks.py, benchmark_results.json
 |-- tests/                       test_ota_and_optimization.py, test_sil_benchmarks.py
-|-- scripts/                     run_stack.sh, stop_stack.sh
+|-- scripts/                     run_stack.ps1, stop_stack.ps1, run_stack.sh, stop_stack.sh
+|-- start_scada.bat              Windows one-click 4-tier launcher (Backend :8010)
+|-- stop_scada.bat               Windows stack stopper
 |-- BENCHMARK_REPORT.md          Measured Cat 1 to 6 verification and OTA report
 +-- README.md                    Project technical reference
 ```
 
-Runtime directories created by `run_stack.sh` are `.pgdata/`, `.pgrun/`, `.run_logs/`, and `.run_pids/`. Python dependencies live in `.venv/`.
+Runtime directories created by the launch scripts are `.pgdata/`, `.pgrun/`, `.run_logs/`, and `.run_pids/`. Python dependencies live in `.venv/`.
 
 [contract]: docs/INTERFACE_CONTRACT.md
 [bench]: BENCHMARK_REPORT.md
