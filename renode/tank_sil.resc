@@ -1,0 +1,36 @@
+:name: STM32F407VG Industrial Tank Controller SIL (Dual-Slot OTA Bootloader)
+:description: Boots STM32F407VG Sector 0 bootloader.elf (0x08000000) -> Sector 5 tank_controller.elf (0x08020000) with binary COBS+CRC-32 USART2 on TCP port 3456
+
+using sysbus
+
+$name?="stm32f4_tank"
+$uart_port?=3456
+$boot_bin?=$ORIGIN/../firmware/build/bootloader.elf
+$bin?=$ORIGIN/../firmware/build/tank_controller.elf
+$repl?=$ORIGIN/stm32f4_tank.repl
+
+mach create $name
+machine LoadPlatformDescription $repl
+
+# Silence harmless Renode warnings on STM32F4 FLASH_CR PG/PSIZE bits during OTA writes
+logLevel 3 sysbus.flash_controller
+
+# emitConfig=false ensures raw binary transport without telnet negotiation bytes
+emulation CreateServerSocketTerminal $uart_port "uart2" false
+connector Connect sysbus.usart2 uart2
+
+# Load Application into Active Slot (Sector 5 @ 0x08020000) first, then Immutable
+# Bootloader into Sector 0 (@ 0x08000000) so CPU boots through the real bootloader.
+sysbus LoadELF $bin
+sysbus LoadELF $boot_bin
+sysbus.cpu VectorTableOffset 0x08000000
+
+# On SYSRESETREQ / IWDG reset, preserve modified Flash sectors (Sector 1 OTA metadata,
+# Sector 5 active slot, Sector 6 staging slot, Sector 7 backup slot) and boot cleanly
+# from the Sector 0 immutable bootloader.
+macro reset
+"""
+    sysbus.cpu VectorTableOffset 0x08000000
+"""
+
+start

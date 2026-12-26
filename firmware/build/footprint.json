@@ -1,0 +1,11 @@
+{
+  "elf": "tank_controller.elf",
+  "text": 26116,
+  "data": 16,
+  "bss": 23968,
+  "flash_bytes": 26132,
+  "sram_bytes": 23984,
+  "freertos_heap_bytes": 16384,
+  "flash_total_bytes": 1048576,
+  "sram_total_bytes": 131072
+}

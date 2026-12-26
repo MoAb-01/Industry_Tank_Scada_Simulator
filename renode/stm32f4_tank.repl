@@ -1,0 +1,30 @@
+using "platforms/cpus/stm32f4.repl"
+
+// STM32F407VG BOOT0=0 hardware Flash alias (0x00000000 -> 0x08000000):
+// Ensures Cortex-M4 SYSRESETREQ and IWDG resets natively fetch SP & Reset_Handler
+// from Sector 0 immutable bootloader while preserving modified Flash sectors.
+flash: @ none
+flash: @ {
+    sysbus 0x08000000;
+    sysbus 0x00000000
+}
+
+cpu:
+    cpuType: "cortex-m4f"
+
+nvic:
+    systickFrequency: 72000000
+
+dwt: Miscellaneous.DWT @ sysbus 0xE0001000
+    frequency: 72000000
+
+PumpRelay: Miscellaneous.LED @ gpioPortD
+ValveSolenoid: Miscellaneous.LED @ gpioPortD
+FaultLED: Miscellaneous.LED @ gpioPortD
+HeartbeatLED: Miscellaneous.LED @ gpioPortD
+
+gpioPortD:
+    12 -> PumpRelay@0
+    13 -> ValveSolenoid@0
+    14 -> FaultLED@0
+    15 -> HeartbeatLED@0

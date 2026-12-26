@@ -1,0 +1,36 @@
+# Python & virtualenv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / React HMI
+hmi/node_modules/
+hmi/dist/
+
+# Runtime logs, PIDs, local DB spool & secrets
+.run_logs/
+.run_pids/
+.pgrun/
+.env
+backend/.env
+backend/historian_spool.db*
+*.sqlite3
+*.log
+
+# CMake intermediates (keep prebuilt .elf, .bin, footprint.json, and releases/*.bin)
+firmware/build/CMakeFiles/
+firmware/build/CMakeCache.txt
+firmware/build/cmake_install.cmake
+firmware/build/Makefile
+firmware/build/*.map
+firmware/build/*.su
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
