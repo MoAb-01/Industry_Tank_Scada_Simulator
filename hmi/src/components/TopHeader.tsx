@@ -1,6 +1,5 @@
 import type {
   AuthSession,
-  FsmState,
   HistorianStatus,
   InjectedFaultsData,
   OtaStatusResponse,
@@ -21,13 +20,6 @@ interface TopHeaderProps {
   onOpenFaultDrawer: () => void
   onNavigateDiagnostics: () => void
   onRequestEstop: () => void
-}
-
-function getFsmPillClass(fsm: FsmState | undefined): string {
-  if (!fsm || fsm === 'INIT') return 'fsm-pill fsm-pill--init'
-  if (fsm === 'FAULT_LATCHED') return 'fsm-pill fsm-pill--fault'
-  if (fsm === 'MANUAL_OVERRIDE') return 'fsm-pill fsm-pill--manual'
-  return 'fsm-pill'
 }
 
 function countInjectedFaults(faults: InjectedFaultsData | undefined): number {
@@ -63,10 +55,9 @@ export function TopHeader({
 
           <div
             id="header-fsm-state"
-            className={getFsmPillClass(fsmState)}
-            title="STM32F4 Firmware FSM State"
+            className="fsm-pill"
           >
-            {fsmState === 'AUTO_IDLE' ? 'Bana iş / referans ver' : (fsmState ?? 'OFFLINE')}
+            Bana iş / referans ver
           </div>
 
           <div
